@@ -1,15 +1,20 @@
+// Package output provides formatting and display functionality for headview.
+// It supports multiple output formats including colored terminal output,
+// JSON for machine consumption, and CSV for data analysis.
 package output
 
 import (
+	"encoding/csv"
+	"encoding/json"
 	"fmt"
+	"headview/network"
+	"os"
 	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/guptarohit/asciigraph"
 	"github.com/logrusorgru/aurora"
-
-	"headview/network"
 )
 
 // PrintVersion prints the version information
@@ -212,4 +217,123 @@ func FormatSize(size int64) string {
 // PrintConnectionActivity prints connection activity messages
 func PrintConnectionActivity(activity string) {
 	fmt.Println(aurora.Magenta(activity))
+}
+
+// JSONOutput represents the structure for JSON output
+type JSONOutput struct {
+	URL         string              `json:"url"`
+	StatusCode  int                 `json:"status_code"`
+	Status      string              `json:"status"`
+	ContentSize int64               `json:"content_size"`
+	Headers     map[string][]string `json:"headers,omitempty"`
+	Timings     *network.Timings    `json:"timings,omitempty"`
+	Resources   network.ResourceMap `json:"resources,omitempty"`
+	Timestamp   time.Time           `json:"timestamp"`
+	Version     string              `json:"version"`
+}
+
+// PrintTimingStatsJSON outputs timing statistics in JSON format
+func PrintTimingStatsJSON(timeStats *network.Timings, responses []network.ResponseInfo, includeHeaders bool) {
+	output := JSONOutput{
+		URL:       responses[0].URL,
+		Timestamp: time.Now(),
+		Timings:   timeStats,
+	}
+
+	if len(responses) > 0 {
+		resp := responses[0].Response
+		output.StatusCode = resp.StatusCode
+		output.Status = resp.Status
+		output.ContentSize = responses[0].ContentSize
+
+		if includeHeaders {
+			output.Headers = make(map[string][]string)
+			for key, values := range resp.Header {
+				output.Headers[key] = values
+			}
+		}
+	}
+
+	jsonData, err := json.MarshalIndent(output, "", "  ")
+	if err != nil {
+		fmt.Printf("Error marshaling JSON: %v\n", err)
+		return
+	}
+
+	fmt.Println(string(jsonData))
+}
+
+// PrintResourceSizesJSON outputs resource sizes in JSON format
+func PrintResourceSizesJSON(resources network.ResourceMap) {
+	output := JSONOutput{
+		Resources: resources,
+		Timestamp: time.Now(),
+	}
+
+	jsonData, err := json.MarshalIndent(output, "", "  ")
+	if err != nil {
+		fmt.Printf("Error marshaling JSON: %v\n", err)
+		return
+	}
+
+	fmt.Println(string(jsonData))
+}
+
+// PrintTimingStatsCSV outputs timing statistics in CSV format
+func PrintTimingStatsCSV(timeStats *network.Timings, responses []network.ResponseInfo) {
+	writer := csv.NewWriter(os.Stdout)
+	defer writer.Flush()
+
+	// Write header
+	writer.Write([]string{
+		"URL", "Status_Code", "Status", "Content_Size",
+		"DNS_Lookup", "TCP_Connect", "TLS_Handshake", "TTFB",
+		"Total_Time", "Protocol", "TLS_Version", "Connection_Reused",
+	})
+
+	// Write data for each response
+	for i, resp := range responses {
+		var timing network.TimingsCommon
+		if i < len(timeStats.CommonTimings) {
+			timing = timeStats.CommonTimings[i]
+		}
+
+		record := []string{
+			resp.URL,
+			fmt.Sprintf("%d", resp.Response.StatusCode),
+			resp.Response.Status,
+			fmt.Sprintf("%d", resp.ContentSize),
+			FormatDuration(timing.DNSLookupTime),
+			FormatDuration(timing.TCPConnTime),
+			FormatDuration(timing.TLSHandshakeTime),
+			FormatDuration(timing.TTFB),
+			FormatDuration(timeStats.TotalRequestTime),
+			timing.Protocol,
+			timing.TLSVersion,
+			fmt.Sprintf("%t", timing.ConnectionReused),
+		}
+
+		writer.Write(record)
+	}
+}
+
+// PrintResourceSizesCSV outputs resource sizes in CSV format
+func PrintResourceSizesCSV(resources network.ResourceMap) {
+	writer := csv.NewWriter(os.Stdout)
+	defer writer.Flush()
+
+	// Write header
+	writer.Write([]string{"URL", "Type", "Size"})
+
+	// Write data for each resource
+	for contentType, resourceList := range resources {
+		for _, resource := range resourceList {
+			record := []string{
+				resource.URL,
+				contentType,
+				fmt.Sprintf("%d", resource.Size),
+			}
+			writer.Write(record)
+		}
+	}
 }

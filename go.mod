@@ -1,14 +1,17 @@
 module headview
 
-go 1.24.1
+go 1.25.6
 
 require (
-	github.com/PuerkitoBio/goquery v1.10.2
+	github.com/PuerkitoBio/goquery v1.11.0
 	github.com/guptarohit/asciigraph v0.7.3
 	github.com/logrusorgru/aurora v2.0.3+incompatible
 )
 
 require (
 	github.com/andybalholm/cascadia v1.3.3 // indirect
-	golang.org/x/net v0.38.0 // indirect
+	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/spf13/cobra v1.10.2 // indirect
+	github.com/spf13/pflag v1.0.9 // indirect
+	golang.org/x/net v0.49.0 // indirect
 )

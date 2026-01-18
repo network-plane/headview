@@ -1,3 +1,6 @@
+// Package network provides HTTP client functionality and network analysis
+// for the headview tool. It handles connection timing, TLS analysis, and
+// resource size calculations.
 package network
 
 import (
@@ -89,7 +92,7 @@ func performGetRequestRecursive(
 
 	req, err := http.NewRequest("HEAD", urlArg, nil)
 	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
+		return fmt.Errorf("failed to create HEAD request for %s: %w", urlArg, err)
 	}
 
 	req.Header.Set("User-Agent", userAgent)
