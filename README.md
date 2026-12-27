@@ -189,6 +189,12 @@ if (( $(echo "$response_time > 1000" | bc -l) )); then
 fi
 ```
 
+## Request timings
+
+- **Request sending** measures the time from obtaining a connection to writing the request, excluding DNS, TCP and TLS setup.
+- **Server processing** measures the wait from the completed write to the first response byte. It includes network latency.
+- **Total request** includes connection setup and response handling.
+
 ## Security Considerations
 
 - By default, headview skips TLS certificate verification for testing purposes

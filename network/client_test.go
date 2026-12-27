@@ -3,7 +3,9 @@ package network
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -174,4 +176,37 @@ func TestPerformGetSize(t *testing.T) {
 	if !found {
 		t.Error("Expected to find text/html content type")
 	}
+}
+
+// timedTransport drives the trace with a virtual clock so no wall-clock tolerance is needed.
+type timedTransport struct{}
+
+func (timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(req.Context())
+	time.Sleep(15 * time.Millisecond)
+	trace.GotConn(httptrace.GotConnInfo{Reused: true})
+	time.Sleep(2 * time.Millisecond)
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	time.Sleep(40 * time.Millisecond)
+	trace.GotFirstResponseByte()
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+func TestRequestSendingExcludesConnectionAndServerWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: timedTransport{}}
+		stats, responses, err := PerformGetRequest(client, "http://example.test", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.RequestSendingTime != 2*time.Millisecond || responses[0].RequestSendingTime != 2*time.Millisecond {
+			t.Errorf("sending: summary %s, response %s, want 2ms", stats.RequestSendingTime, responses[0].RequestSendingTime)
+		}
+		if stats.ServerProcessingTime != 40*time.Millisecond || stats.CommonTimings[0].WaitingForServerTime != 40*time.Millisecond {
+			t.Errorf("server wait: summary %s, connection %s, want 40ms", stats.ServerProcessingTime, stats.CommonTimings[0].WaitingForServerTime)
+		}
+		if stats.TotalRequestTime != 57*time.Millisecond {
+			t.Errorf("total: %s, want 57ms", stats.TotalRequestTime)
+		}
+	})
 }

@@ -98,16 +98,13 @@ func performGetRequestRecursive(
 	req.Header.Set("User-Agent", userAgent)
 
 	// Create trace for timing information
-	var times TimingsCommon
-	trace := createHTTPTrace(&times)
+	trace, snapshot := createHTTPTrace()
 	ctx, cancel := context.WithTimeout(httptrace.WithClientTrace(context.Background(), trace), 30*time.Second)
 	defer cancel()
 	req = req.WithContext(ctx)
 
 	start := time.Now()
-	requestSendingStart := time.Now()
 	resp, err := client.Do(req)
-	requestSendingTime := time.Since(requestSendingStart)
 
 	if err != nil {
 		return fmt.Errorf("error sending request: %w", err)
@@ -115,6 +112,7 @@ func performGetRequestRecursive(
 	defer resp.Body.Close()
 
 	// Add timing information
+	times, requestSendingTime := snapshot()
 	timeStats.CommonTimings = append(timeStats.CommonTimings, times)
 
 	// Calculate content size
@@ -157,11 +155,10 @@ func performGetRequestRecursive(
 		StartTime:          start,
 	})
 
-	// Set timing information for the last request
+	// The summary covers the first request, before any redirects.
 	if len(*responseInfos) == 1 {
 		timeStats.RequestSendingTime = requestSendingTime
-		ttfb := time.Since(start)
-		timeStats.ServerProcessingTime = ttfb - requestSendingTime
+		timeStats.ServerProcessingTime = times.WaitingForServerTime
 		timeStats.TotalRequestTime = time.Since(start)
 		timeStats.ContentTransferTime = contentTransferTime
 	}
@@ -181,11 +178,13 @@ func performGetRequestRecursive(
 }
 
 // createHTTPTrace creates a trace to collect timing information
-func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
-	var waitForServerStart time.Time
+func createHTTPTrace() (*httptrace.ClientTrace, func() (TimingsCommon, time.Duration)) {
+	var times TimingsCommon
+	var sendStart, waitForServerStart time.Time
+	var sending time.Duration
 	var mu sync.Mutex
 
-	return &httptrace.ClientTrace{
+	trace := &httptrace.ClientTrace{
 		// DNS events
 		DNSStart: func(info httptrace.DNSStartInfo) {
 			mu.Lock()
@@ -240,11 +239,6 @@ func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
 				times.TLSResumption = state.DidResume
 			}
 			mu.Unlock()
-
-			// After TLS handshake, we're waiting for the server
-			mu.Lock()
-			waitForServerStart = time.Now()
-			mu.Unlock()
 		},
 
 		// Connection reuse information
@@ -253,6 +247,10 @@ func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
 			mu.Lock()
+			// A retry may acquire a different connection.
+			sendStart = time.Now()
+			sending = 0
+			waitForServerStart = time.Time{}
 			times.ConnectionReused = info.Reused
 			if info.Conn != nil {
 				times.LocalAddr = info.Conn.LocalAddr().String()
@@ -273,7 +271,12 @@ func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
 			// Headers have been written
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			// Request has been written
+			mu.Lock()
+			if info.Err == nil && !sendStart.IsZero() {
+				waitForServerStart = time.Now()
+				sending = waitForServerStart.Sub(sendStart)
+			}
+			mu.Unlock()
 		},
 
 		// Response events
@@ -281,7 +284,7 @@ func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
 			mu.Lock()
 			times.FirstByteTime = time.Now()
 			if !waitForServerStart.IsZero() {
-				times.WaitingForServerTime = time.Since(waitForServerStart)
+				times.WaitingForServerTime = times.FirstByteTime.Sub(waitForServerStart)
 			}
 			if !times.TCPConnectStart.IsZero() {
 				// TTFB from initial connection start
@@ -289,6 +292,13 @@ func createHTTPTrace(times *TimingsCommon) *httptrace.ClientTrace {
 			}
 			mu.Unlock()
 		},
+	}
+
+	// Trace callbacks can run concurrently, even after the request returns.
+	return trace, func() (TimingsCommon, time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		return times, sending
 	}
 }
 
